@@ -65,3 +65,4 @@
 	path = Hominem/vendor/DLSS
 	url = https://github.com/NVIDIA/DLSS.git
 	update = none
+	fetchRecurseSubmodules = false
