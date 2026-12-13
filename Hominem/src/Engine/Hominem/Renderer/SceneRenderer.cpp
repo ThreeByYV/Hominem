@@ -89,7 +89,7 @@ void SceneRenderer::SetupPasses()
         // Sun shadow map: light-to-nearest-surface depth per texel, it is fixed size bc it covers world space, not the screen
         m_RenderGraph.AddFixedFBO("shadow", FramebufferFormat::RGBA8, kShadowMapSize, kShadowMapSize, 0);
         m_RenderGraph.AddPass("shadow_map",
-            PipelineState::DepthTestWriteCull(),
+            PipelineState::ShadowDepth(),
             PassBuilder{}.WriteFBO("shadow"),
             [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { ShadowMapPass(f, cmd); });
     }

@@ -89,7 +89,7 @@ private:
     Ref<Shader> m_ShadowDepthSkinnedShader;
 
     static constexpr uint32_t kShadowMapSize      = 2048;
-    static constexpr float    kShadowDistance     = 40.f; // world units from the camera the map covers
+    static constexpr float    kShadowDistance     = 15.f; // world units from the camera the map covers
     static constexpr float    kShadowCasterMargin = 50.f; // extra depth toward the sun for off-screen casters
 
     Scope<Upscaler> m_Upscaler;

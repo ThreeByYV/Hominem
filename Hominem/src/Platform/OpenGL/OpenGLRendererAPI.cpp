@@ -145,6 +145,13 @@ namespace Hominem {
 		s.cullFace   ? glEnable(GL_CULL_FACE)    : glDisable(GL_CULL_FACE);
 		s.scissor    ? glEnable(GL_SCISSOR_TEST) : glDisable(GL_SCISSOR_TEST);
 		glDepthMask(s.depthWrite ? GL_TRUE : GL_FALSE);
+		if (s.depthBiasSlope != 0.f || s.depthBiasConstant != 0.f)
+		{
+			glEnable(GL_POLYGON_OFFSET_FILL);
+			glPolygonOffset(s.depthBiasSlope, s.depthBiasConstant);
+		}
+		else
+			glDisable(GL_POLYGON_OFFSET_FILL);
 	}
 
 	void OpenGLRendererAPI::SetBlendMode(BlendMode mode)

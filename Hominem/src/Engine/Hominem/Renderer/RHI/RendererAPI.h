@@ -17,12 +17,19 @@ namespace Hominem {
 		bool      depthWrite = true;
 		bool      cullFace   = true;
 		bool      scissor    = false;
+		// glPolygonOffset: depth pushed away by slope * how steeply the triangle faces away from
+		// the view, plus constant * the smallest depth step. Both 0 = off
+		float     depthBiasSlope    = 0.f;
+		float     depthBiasConstant = 0.f;
 
 		static constexpr PipelineState DepthTestWriteCull()    { return {}; }
 		static constexpr PipelineState NoDepthNoCull()         { return { false, BlendMode::Alpha,    false, false, false, false }; }
 		static constexpr PipelineState AlphaBlendDepthTest()   { return { true,  BlendMode::Alpha,    true,  false, false, false }; }
 		static constexpr PipelineState AdditiveBlendDepthTest(){ return { true,  BlendMode::Additive, true,  false, false, false }; }
 		static constexpr PipelineState AlphaBlendNoDepth()     { return { true,  BlendMode::Alpha,    false, false, true,  false }; }
+		// Shadow maps: slope-scaled bias so surfaces at a grazing angle to the light stop
+		// shadowing themselves
+		static constexpr PipelineState ShadowDepth()           { return { false, BlendMode::Alpha,    true,  true,  true,  false, 2.f, 2.f }; }
 	};
 
 	// Base/OpenGL* split (here and across Shader/Texture/Buffer/etc.) exists to keep Platform/OpenGL

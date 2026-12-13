@@ -10,14 +10,20 @@ float ShadowVisibility(vec3 worldPos, vec3 geomNormal)
     if (u_ShadowParams.x < 0.5)
         return 1.0;
 
-    vec4 lightClip = u_LightViewProj * vec4(worldPos + geomNormal * u_ShadowParams.z, 1.0);
+    // Bias grows as the surface turns away from the light: at a grazing angle one shadow-map
+    // texel spans a long stretch of surface, and a fixed bias leaves acne there
+    float NdotL = clamp(dot(geomNormal, -normalize(u_LightDirection.xyz)), 0.0, 1.0);
+    float slope = 1.0 - NdotL;
+
+    vec3 offsetPos = worldPos + geomNormal * u_ShadowParams.z * max(slope, 0.2);
+    vec4 lightClip = u_LightViewProj * vec4(offsetPos, 1.0);
     vec3 ndc       = lightClip.xyz / lightClip.w * 0.5 + 0.5;
 
     // Outside the light's box nothing was rendered, so treat it as lit
     if (any(lessThan(ndc, vec3(0.0))) || any(greaterThan(ndc, vec3(1.0))))
         return 1.0;
 
-    float current = ndc.z - u_ShadowParams.y;
+    float current = ndc.z - u_ShadowParams.y * (1.0 + 3.0 * slope);
     float texel   = u_ShadowParams.w;
 
     // 3x3 PCF. The map is NEAREST filtered, so each tap is a hard compare
