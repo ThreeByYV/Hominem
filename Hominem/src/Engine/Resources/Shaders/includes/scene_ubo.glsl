@@ -22,7 +22,9 @@ layout(std140, binding = 0) uniform SceneUBO
     float u_ZNear;                    // offset 292
     float u_ZFar;                     // offset 296
     uint  u_ScreenHeight;             // offset 300
-    mat4  u_View;                     // offset 304 → total 368
+    mat4  u_View;                     // offset 304
+    mat4  u_LightViewProj;            // offset 368
+    vec4  u_ShadowParams;             // offset 432 → total 448 (x enabled, y depth bias, z normal offset, w 1 / map size)
 };
 
 uniform mat4 u_Model; // per-mesh — stays as a regular uniform

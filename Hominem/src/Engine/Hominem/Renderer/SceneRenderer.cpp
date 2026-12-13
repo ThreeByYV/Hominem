@@ -253,7 +253,15 @@ void SceneRenderer::PrepareShadows(RenderFrame& frame)
                                            0.f, 2.f * radius + kShadowCasterMargin);
     SnapToTexels(lightProj, lightView, kShadowMapSize);
 
+    // One texel of the map in world units sets both biases, so they follow the map's coverage
+    const float texelWorld = 2.f * radius / kShadowMapSize;
+    const float depthRange = 2.f * radius + kShadowCasterMargin;
+
     frame.lightViewProj = lightProj * lightView;
+    frame.shadowParams  = glm::vec4(1.f,
+                                    texelWorld / depthRange,  // depth bias: about one texel, in 0..1 depth
+                                    1.5f * texelWorld,        // normal offset, world units
+                                    1.f / kShadowMapSize);
     frame.shadowMapID   = shadow->GetDepthAttachmentRendererID();
 }
 

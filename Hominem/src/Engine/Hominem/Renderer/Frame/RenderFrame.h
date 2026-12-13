@@ -262,6 +262,7 @@ namespace Hominem {
 
 		// Sun shadow map, filled by SceneRenderer::PrepareShadows. shadowMapID 0 = no shadow map this frame
 		glm::mat4 lightViewProj {1.f};
+		glm::vec4 shadowParams  {0.f};  // x = enabled, y = depth bias, z = normal offset (world), w = 1 / map size
 		uint32_t  shadowMapID   = 0;
 
 		uint32_t  viewportWidth  = 0;

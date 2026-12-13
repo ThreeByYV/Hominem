@@ -222,8 +222,14 @@ ClusteredRenderer::SceneData ClusteredRenderer::BeginScene(const RenderFrame& fr
         ubo.ZFar                     = zFar;
         ubo.ScreenHeight             = useH;
         ubo.View                     = frame.view3D;
+        ubo.LightViewProjection      = frame.lightViewProj;
+        ubo.ShadowParams             = frame.shadowMapID != 0 ? frame.shadowParams : glm::vec4(0.f);
         cmd.SetUniformBufferData(s_Data->SceneUBO, &ubo, sizeof(ubo));
     }
+
+    // After the slot reset above. ShadowParams.x == 0 keeps the shader from sampling it
+    if (frame.shadowMapID != 0)
+        cmd.BindTexture(kShadowMapSlot, frame.shadowMapID);
 
     // Always cull even with 0 lights, so every cluster count is reset. Skipping leaves
     // stale lists from a prior bake (512x512, other projection) or layer.

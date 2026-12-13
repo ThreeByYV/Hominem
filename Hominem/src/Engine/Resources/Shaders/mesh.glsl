@@ -89,6 +89,7 @@ in vec4 v_ClipPrev;
     #include "includes/irradiance.glsl"
 #endif
 #include "includes/ddgi_common.glsl"
+#include "includes/shadows.glsl"
 
     // Ray-traced irradiance field, written by Vulkan into memory this context imports.
     // u_DDGICounts.w == 0 means no volume this frame; the atlases are then unbound.
@@ -183,6 +184,7 @@ void main()
 #endif
 
     vec3 V = normalize(u_CameraWorldPos.xyz - v_WorldPos);
+    float sunVisibility = ShadowVisibility(v_WorldPos, normalize(v_Normal));
 
 #ifdef HAS_TOON
     // Shared toon helper: quantize NdotL into 4 hard bands
@@ -191,20 +193,23 @@ void main()
     vec3 L_dir     = normalize(-u_LightDirection.xyz);
     float NdotL_d  = dot(N, L_dir);
     float dirScale = clamp(u_DiffuseIntensity * 0.5, 0.5, 1.0);
-    vec3 color     = albedo * u_LightColor.xyz * dirScale * TOON_BAND(NdotL_d);
+    // In shadow the sun drops to the 0.25 band instead of fading, so toon edges stay hard
+    float sunLit   = step(0.5, sunVisibility);
+    float sunBand  = mix(min(TOON_BAND(NdotL_d), 0.25), TOON_BAND(NdotL_d), sunLit);
+    vec3 color     = albedo * u_LightColor.xyz * dirScale * sunBand;
 
     // Ambient
     color += u_AmbientColor.xyz * u_AmbientIntensity * albedo;
 
     // Specular highlight — single hard dot
     vec3  H_dir   = normalize(L_dir + V);
-    float spec    = step(0.7, pow(max(dot(N, H_dir), 0.0), 64.0)) * 0.3;
+    float spec    = step(0.7, pow(max(dot(N, H_dir), 0.0), 64.0)) * 0.3 * sunLit;
     color += vec3(spec);
 
     // Rim light — Fresnel on lit side, colored by directional light
     float NdotV   = max(dot(N, V), 0.0);
     float fresnel = pow(1.0 - NdotV, 3.0);
-    float rim     = step(0.4, fresnel * smoothstep(0.0, 0.4, NdotL_d));
+    float rim     = step(0.4, fresnel * smoothstep(0.0, 0.4, NdotL_d)) * sunLit;
     color += u_LightColor.xyz * rim * 0.3;
 
     // Point lights, only the ones in this fragment's cluster
@@ -274,7 +279,7 @@ void main()
 
     // Directional light
     color += evalPBR(N, V, normalize(-u_LightDirection.xyz), albedo, roughness, metalness,
-                     u_LightColor.xyz * u_DiffuseIntensity);
+                     u_LightColor.xyz * u_DiffuseIntensity * sunVisibility);
 
     // Point lights
     #ifdef CLUSTERED

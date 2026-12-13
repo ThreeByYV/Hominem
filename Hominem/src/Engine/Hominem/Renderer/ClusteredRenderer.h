@@ -37,9 +37,11 @@ struct alignas(16) SceneUBOData
     float     ZNear;                    // offset 292
     float     ZFar;                     // offset 296
     uint32_t  ScreenHeight;             // offset 300
-    glm::mat4 View;                     // offset 304 → total 368 bytes
+    glm::mat4 View;                     // offset 304
+    glm::mat4 LightViewProjection;      // offset 368
+    glm::vec4 ShadowParams;             // offset 432 → total 448 bytes
 };
-static_assert(sizeof(SceneUBOData) == 368, "SceneUBOData size mismatch — check std140 layout");
+static_assert(sizeof(SceneUBOData) == 448, "SceneUBOData size mismatch — check std140 layout");
 
 struct ClusteredRendererStorage
 {
@@ -78,6 +80,8 @@ public:
     static constexpr uint32_t NUM_CLUSTERS           = GRID_SIZE_X * GRID_SIZE_Y * GRID_SIZE_Z;
     static constexpr uint32_t MAX_LIGHTS             = 1024u;
     static constexpr uint32_t MAX_LIGHTS_PER_CLUSTER = 100u;
+    // Must match the binding of u_ShadowMap in includes/shadows.glsl. 0-9 are materials, env and DDGI
+    static constexpr uint32_t kShadowMapSlot         = 10u;
 
     // Per-call scene state produced by BeginScene() and threaded explicitly into
     // DrawStaticMesh/DrawSkinnedMesh — avoids a shared global so nested scenes
