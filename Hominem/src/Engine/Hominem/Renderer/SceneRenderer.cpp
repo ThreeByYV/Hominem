@@ -1,7 +1,9 @@
 #include "hmnpch.h"
 #include "Hominem/Renderer/SceneRenderer.h"
 #include "Hominem/Core/Profiler.h"
+#include "Hominem/Utils/MathUtils.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <backends/imgui_impl_opengl3.h>
 
@@ -14,6 +16,21 @@
 #include "Hominem/Renderer/PostProcess/Upscaling/UpscalerFactory.h"
 
 namespace Hominem {
+
+    namespace {
+
+        // Shifts proj so the world origin lands on a whole texel. Without it, moving the camera shifts
+        // the shadow map by part of a texel each frame, so shadow edges flicker and shimmer
+        void SnapToTexels(glm::mat4& proj, const glm::mat4& view, uint32_t mapSize)
+        {
+            const float     halfSize = mapSize * 0.5f;
+            const glm::vec4 origin   = proj * view * glm::vec4(0.f, 0.f, 0.f, 1.f);
+            const glm::vec2 scaled   = glm::vec2(origin) * halfSize;
+            const glm::vec2 offset   = (glm::round(scaled) - scaled) / halfSize;
+            proj[3][0] += offset.x;
+            proj[3][1] += offset.y;
+        }
+    }
 
 void SceneRenderer::SetImGuiCallbacks(std::function<void()> waitFn,
                                       std::function<void()> notifyFn)
@@ -40,11 +57,13 @@ void SceneRenderer::Init(const UpscalerContext& upscalerContext)
     auto lib = ShaderLibrary::Engine();
     m_ThresholdShader  = lib->Load("engine://Shaders/bloom_threshold.glsl");
     m_BlurShader       = lib->Load("engine://Shaders/bloom_blur.glsl");
-    m_CompositeShader  = lib->Load("engine://Shaders/composite.glsl");
+    m_TonemapCompositeShader = lib->Load("engine://Shaders/tonemap_composite.glsl");
     m_SkyboxShader     = lib->Load("engine://Shaders/skybox.glsl");
     m_FireQuadShader   = lib->Load("engine://Shaders/fire_quad.glsl");
     m_SmokeQuadShader  = lib->Load("engine://Shaders/smoke_quad.glsl");
     m_VkBlitShader     = lib->Load("engine://Shaders/vk_blit.glsl");
+    m_ShadowDepthShader        = lib->Load("engine://Shaders/shadow_depth.glsl");
+    m_ShadowDepthSkinnedShader = Shader::Create("engine://Shaders/shadow_depth.glsl", {"SKINNED"});
 }
 
 void SceneRenderer::Shutdown()
@@ -53,75 +72,98 @@ void SceneRenderer::Shutdown()
     m_Upscaler.reset();
     m_ThresholdShader.reset();
     m_BlurShader.reset();
-    m_CompositeShader.reset();
+    m_TonemapCompositeShader.reset();
+    m_ShadowDepthShader.reset();
+    m_ShadowDepthSkinnedShader.reset();
 }
 
 void SceneRenderer::SetupPasses()
 {
-    // HDR has 2 color attachments: [0] = rendered scene, [1] = RG velocity in UV space
-    m_RenderGraph.AddFBO("hdr",        FramebufferFormat::RGBA16F, 1.0f, 2);
-    // Post-processing runs after the upscale, so bloom follows the output size.
-    constexpr auto Output = RenderGraph::Resolution::Output;
-    m_RenderGraph.AddFBO("bloom",      FramebufferFormat::RGBA8,   0.25f, 1, Output);
-    m_RenderGraph.AddFBO("bloom_temp", FramebufferFormat::RGBA8,   0.25f, 1, Output);
+    {   // Shadows
+        // skinning is ahead of the shadow pass, since shadow needs this frame's skinned positions
+        m_RenderGraph.AddPass("skinning",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{},
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { SkinningPass(f, cmd); });
 
-    m_Upscaler->DeclareResources(m_RenderGraph);
+        // Sun shadow map: light-to-nearest-surface depth per texel, it is fixed size bc it covers world space, not the screen
+        m_RenderGraph.AddFixedFBO("shadow", FramebufferFormat::RGBA8, kShadowMapSize, kShadowMapSize, 0);
+        m_RenderGraph.AddPass("shadow_map",
+            PipelineState::DepthTestWriteCull(),
+            PassBuilder{}.WriteFBO("shadow"),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { ShadowMapPass(f, cmd); });
+    }
 
-    m_RenderGraph.AddPass("scene",
-        PipelineState::DepthTestWriteCull(),
-        PassBuilder{}.WriteFBO("hdr"),
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { GeometryPass(f, cmd); });
+    {   // Scene
+        // HDR has 2 color attachments: [0] = rendered scene, [1] = RG velocity in UV space
+        m_RenderGraph.AddFBO("hdr",        FramebufferFormat::RGBA16F, 1.0f, 2);
+        m_RenderGraph.AddPass("scene",
+            PipelineState::DepthTestWriteCull(),
+            PassBuilder{}.WriteFBO("hdr"),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { GeometryPass(f, cmd); });
+    }
 
-    // Everything downstream reads the upscaled output, auto-exposure included, so it
-    // meters the resolved image.
-    m_RenderGraph.AddPass("upscale",
-        PipelineState::NoDepthNoCull(),
-        PassBuilder{}.Read("hdr.color",  Slot::Color0)
-                     .Read("hdr.color1", Slot::Color2)
-                     .Read("hdr.depth",  Slot::Depth)
-                     .WriteFBO(Upscaler::OutputTarget),
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { UpscalePass(f, cmd); });
+    {   // Upscale
+        m_Upscaler->DeclareResources(m_RenderGraph);
+        // Everything downstream reads the upscaled output, auto-exposure included, so it
+        // meters the resolved image
+        m_RenderGraph.AddPass("upscale",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{}.Read("hdr.color",  Slot::Color0)
+                         .Read("hdr.color1", Slot::Color2)
+                         .Read("hdr.depth",  Slot::Depth)
+                         .WriteFBO(Upscaler::OutputTarget),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { UpscalePass(f, cmd); });
 
-    m_RenderGraph.AddPass("auto_exposure",
-        PipelineState::NoDepthNoCull(),
-        PassBuilder{},
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { AutoExposurePass(f, cmd); });
+        m_RenderGraph.AddPass("auto_exposure",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{},
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { AutoExposurePass(f, cmd); });
+    }
 
-    m_RenderGraph.AddPass("bloom_threshold",
-        PipelineState::NoDepthNoCull(),
-        PassBuilder{}.Read("upscaled.color", Slot::Color0).WriteFBO("bloom"),
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { BloomThresholdPass(f, cmd); });
+    {   // Bloom
+        // Post-processing runs after the upscale, so bloom follows the output size
+        constexpr auto Output = RenderGraph::Resolution::Output;
+        m_RenderGraph.AddFBO("bloom",      FramebufferFormat::RGBA8,   0.25f, 1, Output);
+        m_RenderGraph.AddFBO("bloom_temp", FramebufferFormat::RGBA8,   0.25f, 1, Output);
+        m_RenderGraph.AddPass("bloom_threshold",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{}.Read("upscaled.color", Slot::Color0).WriteFBO("bloom"),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { BloomThresholdPass(f, cmd); });
 
-    m_RenderGraph.AddPass("bloom_blur_h",
-        PipelineState::NoDepthNoCull(),
-        PassBuilder{}.Read("bloom.color", Slot::Color0).WriteFBO("bloom_temp"),
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { BloomBlurHPass(f, cmd); });
+        m_RenderGraph.AddPass("bloom_blur_h",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{}.Read("bloom.color", Slot::Color0).WriteFBO("bloom_temp"),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { BloomBlurHPass(f, cmd); });
 
-    m_RenderGraph.AddPass("bloom_blur_v",
-        PipelineState::NoDepthNoCull(),
-        PassBuilder{}.Read("bloom_temp.color", Slot::Color0).WriteFBO("bloom"),
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { BloomBlurVPass(f, cmd); });
+        m_RenderGraph.AddPass("bloom_blur_v",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{}.Read("bloom_temp.color", Slot::Color0).WriteFBO("bloom"),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { BloomBlurVPass(f, cmd); });
+    }
 
-    m_RenderGraph.AddPass("composite",
-        PipelineState::NoDepthNoCull(),
-        PassBuilder{}.Read("upscaled.color", Slot::Color0).Read("bloom.color", Slot::Color1),
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { CompositePass(f, cmd); });
+    {   // Output
+        m_RenderGraph.AddPass("tonemap_composite",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{}.Read("upscaled.color", Slot::Color0).Read("bloom.color", Slot::Color1),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { TonemapCompositePass(f, cmd); });
 
-    m_RenderGraph.AddPass("vk_output",
-        PipelineState::AlphaBlendNoDepth(),
-        PassBuilder{},
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { VulkanBlitPass(f, cmd); });
+        m_RenderGraph.AddPass("vk_output",
+            PipelineState::AlphaBlendNoDepth(),
+            PassBuilder{},
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { VulkanBlitPass(f, cmd); });
 
-    // Screen-space 2D (perspective scenes) at output resolution, after the upscale.
-    m_RenderGraph.AddPass("overlay_2d",
-        PipelineState::AlphaBlendNoDepth(),
-        PassBuilder{},
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { Overlay2DPass(f, cmd); });
+        // Screen-space 2D (perspective scenes) at output resolution, after the upscale
+        m_RenderGraph.AddPass("overlay_2d",
+            PipelineState::AlphaBlendNoDepth(),
+            PassBuilder{},
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { Overlay2DPass(f, cmd); });
 
-    m_RenderGraph.AddPass("imgui",
-        PipelineState::AlphaBlendNoDepth(),
-        PassBuilder{},
-        [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { ImGuiPass(f, cmd); });
+        m_RenderGraph.AddPass("imgui",
+            PipelineState::AlphaBlendNoDepth(),
+            PassBuilder{},
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { ImGuiPass(f, cmd); });
+    }
 }
 
 void SceneRenderer::PrepareTemporal(RenderFrame& frame)
@@ -179,6 +221,83 @@ void SceneRenderer::PrepareTemporal(RenderFrame& frame)
 
     m_PrevViewProjection = frame.viewProjection3DUnjittered;
     m_TAAResetPending    = false;
+}
+
+void SceneRenderer::PrepareShadows(RenderFrame& frame)
+{
+    frame.shadowMapID = 0;
+    if (frame.viewportWidth == 0 || frame.viewportHeight == 0) return;
+    if (frame.staticMeshes.empty() && frame.meshes.empty()) return;
+
+    const auto shadow = m_RenderGraph.GetFBO("shadow");
+    if (!shadow) return;
+
+    // The camera frustum, cut off at the shadow distance
+    float zNear, zFar;
+    ExtractNearFar(frame.proj3DUnjittered, zNear, zFar);
+    const float t = glm::clamp((kShadowDistance - zNear) / (zFar - zNear), 0.f, 1.f);
+    const auto corners = FrustumCorners(glm::inverse(frame.viewProjection3DUnjittered), t);
+
+    // A bounding sphere, not a tight box: its size doesn't change as the camera turns, so the
+    // texel size stays constant and SnapToTexels can hold the edges still
+    glm::vec3 center;
+    float     radius;
+    BoundingSphere(corners, center, radius);
+    radius = glm::ceil(radius * 16.f) / 16.f;
+
+    const glm::vec3 dir = glm::normalize(frame.light.Direction);
+    const glm::vec3 up  = glm::abs(dir.y) > 0.99f ? glm::vec3(0.f, 0.f, 1.f) : glm::vec3(0.f, 1.f, 0.f);
+    // Backed off past the sphere so casters between the sun and the view still land in the map
+    const glm::mat4 lightView = glm::lookAt(center - dir * (radius + kShadowCasterMargin), center, up);
+    glm::mat4       lightProj = glm::ortho(-radius, radius, -radius, radius,
+                                           0.f, 2.f * radius + kShadowCasterMargin);
+    SnapToTexels(lightProj, lightView, kShadowMapSize);
+
+    frame.lightViewProj = lightProj * lightView;
+    frame.shadowMapID   = shadow->GetDepthAttachmentRendererID();
+}
+
+void SceneRenderer::SkinningPass(const RenderFrame& frame, CommandList& cmd)
+{
+    for (const auto& m : frame.meshes)
+        m.mesh->DispatchSkinning(m.bones, cmd);
+}
+
+void SceneRenderer::ShadowMapPass(const RenderFrame& frame, CommandList& cmd)
+{
+    HMN_PROFILE_FUNCTION();
+    if (frame.shadowMapID == 0) return;
+
+    cmd.Clear(); // depth only, the target has no color attachments
+
+    // Culled to the light's box, not the camera's: casters behind the camera still block light
+    DrawDepthOnly(frame, cmd, frame.lightViewProj);
+}
+
+void SceneRenderer::DrawDepthOnly(const RenderFrame& frame, CommandList& cmd, const glm::mat4& viewProj)
+{
+    // Frustum culling: cheaply skip meshes entirely outside this view on CPU instead of letting the GPU clip them
+    const Frustum view = Frustum::FromViewProjection(viewProj);
+
+    cmd.BindShader(m_ShadowDepthShader);
+    cmd.SetMat4(m_ShadowDepthShader, "u_DepthViewProj", viewProj);
+
+    for (const auto& sm : frame.staticMeshes)
+    {
+        sm.mesh->Draw(m_ShadowDepthShader, sm.transform, cmd, &view);
+    }
+
+    if (frame.meshes.empty()) return;
+
+    cmd.BindShader(m_ShadowDepthSkinnedShader);
+    cmd.SetMat4(m_ShadowDepthSkinnedShader, "u_DepthViewProj", viewProj);
+
+    for (const auto& m : frame.meshes)
+    {
+        m.mesh->DispatchSkinning({}, cmd); // empty bones: binds this mesh's skinned output only
+        cmd.SetMat4(m_ShadowDepthSkinnedShader, "u_Model", m.transform);
+        m.mesh->Render(m_ShadowDepthSkinnedShader, cmd);
+    }
 }
 
 std::vector<CommandList> SceneRenderer::Record(const RenderFrame& frame)
@@ -282,7 +401,8 @@ void SceneRenderer::GeometryPass(const RenderFrame& frame, CommandList& cmd)
     for (const auto& m : frame.meshes)
     {
         if (m.overrideShader) ClusteredRenderer::SetOverrideShader(m.overrideShader);
-        m.mesh->DispatchSkinning(m.bones, cmd);
+        // Skinned in SkinningPass; light culling and the static draws reused these bindings since
+        m.mesh->DispatchSkinning({}, cmd);
         ClusteredRenderer::DrawSkinnedMesh(*m.mesh, m.transform, cmd, scene, &m.prevTransform);
         if (m.overrideShader) ClusteredRenderer::ClearOverrideShader();
     }
@@ -381,7 +501,7 @@ void SceneRenderer::ImGuiPass(const RenderFrame& frame, CommandList& cmd)
     if (m_WaitImGui) m_WaitImGui();
 
     // Render directly into the back buffer (no FBO bound) at full window resolution.
-    // This must run after composite so the viewport is correct and UI is unaffected
+    // This must run after tonemap_composite so the viewport is correct and UI is unaffected
     // by render scale.
     cmd.SetViewport(0, 0, frame.viewportWidth, frame.viewportHeight);
     cmd.Invoke([this]()
@@ -445,7 +565,7 @@ void SceneRenderer::BloomBlurVPass(const RenderFrame& frame, CommandList& cmd)
     cmd.DrawFullscreenTriangle();
 }
 
-void SceneRenderer::CompositePass(const RenderFrame& frame, CommandList& cmd)
+void SceneRenderer::TonemapCompositePass(const RenderFrame& frame, CommandList& cmd)
 {
     HMN_PROFILE_FUNCTION();
 
@@ -453,13 +573,13 @@ void SceneRenderer::CompositePass(const RenderFrame& frame, CommandList& cmd)
     // Slot 0 = hdr.color, slot 1 = bloom.color — bound by graph (PassBuilder).
     // No WriteFBO — renders to the default backbuffer at full window resolution.
     cmd.SetViewport(0, 0, frame.viewportWidth, frame.viewportHeight);
-    cmd.BindShader(m_CompositeShader);
-    cmd.SetInt  (m_CompositeShader, "u_HDR",               0);
-    cmd.SetInt  (m_CompositeShader, "u_Bloom",             1);
-    cmd.SetFloat(m_CompositeShader, "u_Exposure",          m_RenderGraph.GetBlackboard<ExposureOutput>().value);
-    cmd.SetFloat(m_CompositeShader, "u_BloomStrength",     frame.bloomStrength);
-    cmd.SetInt  (m_CompositeShader, "u_BloomEnabled",       frame.bloomEnabled       ? 1 : 0);
-    cmd.SetInt  (m_CompositeShader, "u_ToneMappingEnabled", frame.toneMappingEnabled ? 1 : 0);
+    cmd.BindShader(m_TonemapCompositeShader);
+    cmd.SetInt  (m_TonemapCompositeShader, "u_HDR",               0);
+    cmd.SetInt  (m_TonemapCompositeShader, "u_Bloom",             1);
+    cmd.SetFloat(m_TonemapCompositeShader, "u_Exposure",          m_RenderGraph.GetBlackboard<ExposureOutput>().value);
+    cmd.SetFloat(m_TonemapCompositeShader, "u_BloomStrength",     frame.bloomStrength);
+    cmd.SetInt  (m_TonemapCompositeShader, "u_BloomEnabled",       frame.bloomEnabled       ? 1 : 0);
+    cmd.SetInt  (m_TonemapCompositeShader, "u_ToneMappingEnabled", frame.toneMappingEnabled ? 1 : 0);
     cmd.DrawFullscreenTriangle();
 }
 

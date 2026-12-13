@@ -5,6 +5,7 @@
 #include "Hominem/Core/Profiler.h"
 #include "Hominem/Renderer/Lighting/EnvironmentProbe.h"
 #include "Hominem/Renderer/Frame/RenderThread.h"
+#include "Hominem/Utils/MathUtils.h"
 
 #include <glad/glad.h>
 #include <ranges>
@@ -31,13 +32,6 @@ namespace {
         uint32_t  lightIndices[ClusteredRenderer::MAX_LIGHTS_PER_CLUSTER];
     };
     static_assert(sizeof(GPUCluster) == 448, "GPUCluster must match the std430 Cluster stride");
-
-    // Undoes glm::perspective (right handed, -1..1 depth) so callers don't have to pass near / far
-    void ExtractNearFar(const glm::mat4& proj, float& zNear, float& zFar)
-    {
-        zNear = proj[3][2] / (proj[2][2] - 1.f);
-        zFar  = proj[3][2] / (proj[2][2] + 1.f);
-    }
 
 }
     ClusteredRendererStorage*     ClusteredRenderer::s_Data         = nullptr;

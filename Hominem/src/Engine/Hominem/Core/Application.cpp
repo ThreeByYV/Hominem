@@ -268,6 +268,7 @@ namespace Hominem {
 			// Jitters the camera for TAA. Must run after every layer has contributed and
 			// before Record, which bakes the matrices into the command lists.
 			m_RenderThread.GetSceneRenderer().PrepareTemporal(frame);
+			m_RenderThread.GetSceneRenderer().PrepareShadows(frame);
 
 			// Record every pass into CommandLists; the render thread only replays them.
 			RecordedFrame recorded;

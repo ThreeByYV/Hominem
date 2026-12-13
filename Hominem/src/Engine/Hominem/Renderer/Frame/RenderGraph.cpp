@@ -19,6 +19,14 @@ void RenderGraph::AddFBO(std::string name, FramebufferFormat format, float scale
 	m_FBOs[std::move(name)] = { nullptr, format, scale, numColorAttachments, resolution };
 }
 
+void RenderGraph::AddFixedFBO(std::string name, FramebufferFormat format, uint32_t width, uint32_t height,
+                              uint32_t numColorAttachments)
+{
+	HMN_CORE_ASSERT(m_FBOs.find(name) == m_FBOs.end(),
+		"RenderGraph: target '{}' already declared", name);
+	m_FBOs[std::move(name)] = { nullptr, format, 1.0f, numColorAttachments, Resolution::Fixed, width, height };
+}
+
 void RenderGraph::SetAlias(std::string alias, std::string target)
 {
 	HMN_CORE_ASSERT(m_FBOs.find(target) != m_FBOs.end(),
@@ -120,6 +128,20 @@ void RenderGraph::OnResize(uint32_t w, uint32_t h)
 	m_Height = h;
 	for (auto& [name, entry] : m_FBOs)
 	{
+		if (entry.resolution == Resolution::Fixed)
+		{
+			if (!entry.fbo)
+			{
+				FramebufferSpecification spec;
+				spec.Width               = entry.fixedWidth;
+				spec.Height              = entry.fixedHeight;
+				spec.Format              = entry.format;
+				spec.NumColorAttachments = entry.numColorAttachments;
+				entry.fbo = Framebuffer::Create(spec);
+			}
+			continue;
+		}
+
 		const float res = entry.resolution == Resolution::Render ? m_RenderScale : 1.0f;
 		uint32_t fw = ScaledSize(w, entry.scale * res);
 		uint32_t fh = ScaledSize(h, entry.scale * res);

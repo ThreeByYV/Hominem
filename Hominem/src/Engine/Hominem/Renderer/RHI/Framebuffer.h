@@ -13,7 +13,7 @@ namespace Hominem {
 		FramebufferFormat Format              = FramebufferFormat::RGBA8;
 		uint32_t          Samples             = 1;
 		bool              SwapChainTarget     = false;
-		uint32_t          NumColorAttachments = 1; // MRT: up to 4 same-format attachments
+		uint32_t          NumColorAttachments = 1; // MRT: up to 4 same-format attachments, 0 = depth only
 	};
 
 	class Framebuffer : public RefCounted

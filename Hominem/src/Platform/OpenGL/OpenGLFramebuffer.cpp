@@ -19,14 +19,15 @@ namespace Hominem {
 			case FramebufferFormat::RGBA16F: internalFmt = GL_RGBA16F; break;
 			case FramebufferFormat::R32F:    internalFmt = GL_R32F;    break;
 		}
-		uint32_t n = std::clamp(m_Spec.NumColorAttachments, 1u, 4u);
+		uint32_t n = std::min(m_Spec.NumColorAttachments, 4u);
 
 		glCreateFramebuffers(1, &m_RendererID);
 
 		// Color attachments (all same format)
 		GLenum drawBuffers[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
 		                          GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
-		glCreateTextures(GL_TEXTURE_2D, n, m_ColorAttachments);
+		if (n > 0)
+			glCreateTextures(GL_TEXTURE_2D, n, m_ColorAttachments);
 		for (uint32_t i = 0; i < n; ++i)
 		{
 			glTextureStorage2D(m_ColorAttachments[i], 1, internalFmt, m_Spec.Width, m_Spec.Height);
@@ -36,7 +37,14 @@ namespace Hominem {
 			glTextureParameteri(m_ColorAttachments[i], GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 			glNamedFramebufferTexture(m_RendererID, GL_COLOR_ATTACHMENT0 + i, m_ColorAttachments[i], 0);
 		}
-		glNamedFramebufferDrawBuffers(m_RendererID, n, drawBuffers);
+		if (n > 0)
+			glNamedFramebufferDrawBuffers(m_RendererID, n, drawBuffers);
+		else
+		{
+			// Depth-only (shadow maps): without these the FBO is incomplete on some drivers
+			glNamedFramebufferDrawBuffer(m_RendererID, GL_NONE);
+			glNamedFramebufferReadBuffer(m_RendererID, GL_NONE);
+		}
 
 		// Depth (always a texture so it can be sampled if needed)
 		glCreateTextures(GL_TEXTURE_2D, 1, &m_DepthAttachment);
@@ -63,7 +71,7 @@ namespace Hominem {
 		glDeleteFramebuffers(1, &m_RendererID);
 		m_RendererID = 0;
 
-		uint32_t n = std::clamp(m_Spec.NumColorAttachments, 1u, 4u);
+		uint32_t n = std::min(m_Spec.NumColorAttachments, 4u);
 		glDeleteTextures(n, m_ColorAttachments);
 		for (uint32_t i = 0; i < 4; ++i) m_ColorAttachments[i] = 0;
 
@@ -93,7 +101,7 @@ namespace Hominem {
 
 	OpenGLFramebuffer::~OpenGLFramebuffer()
 	{
-		uint32_t n = std::clamp(m_Spec.NumColorAttachments, 1u, 4u);
+		uint32_t n = std::min(m_Spec.NumColorAttachments, 4u);
 		glDeleteTextures(n, m_ColorAttachments);
 		glDeleteTextures(1, &m_DepthAttachment);
 		glDeleteFramebuffers(1, &m_RendererID);

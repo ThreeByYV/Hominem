@@ -62,12 +62,18 @@ public:
     // around the fn each frame — fn only needs to issue draw commands.
     void AddPass(std::string name, PipelineState state, PassBuilder io, PassFn fn);
 
-    // Which size an FBO follows: the scene's render resolution, or the output (window) size.
-    enum class Resolution : uint8_t { Render, Output };
+    // Which size an FBO follows: the scene's render resolution, the output (window) size,
+    // or a size of its own that never changes (shadow maps)
+    enum class Resolution : uint8_t { Render, Output, Fixed };
 
     // Registers a named render target. scale is relative to the chosen resolution.
     void AddFBO(std::string name, FramebufferFormat format, float scale = 1.0f, uint32_t numColorAttachments = 1,
                 Resolution resolution = Resolution::Render);
+
+    // Registers a target of a fixed size, created with the others on the first resize and
+    // never resized after. numColorAttachments 0 makes it depth only
+    void AddFixedFBO(std::string name, FramebufferFormat format, uint32_t width, uint32_t height,
+                     uint32_t numColorAttachments = 1);
 
     // Returns a previously declared FBO. May be null before the first valid resize.
     Ref<Framebuffer> GetFBO(const std::string& name);
@@ -126,6 +132,8 @@ private:
         float             scale               = 1.0f;
         uint32_t          numColorAttachments = 1;
         Resolution        resolution          = Resolution::Render;
+        uint32_t          fixedWidth          = 0;
+        uint32_t          fixedHeight         = 0;
     };
 
     std::vector<Pass>                            m_Passes;

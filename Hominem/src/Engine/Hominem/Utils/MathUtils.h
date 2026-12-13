@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <cfloat>
 #include <glm/glm.hpp>
+#include <array>
+#include <span>
 
 namespace Hominem {
 
@@ -48,6 +50,42 @@ inline void TransformAABB(const glm::vec3& localMin, const glm::vec3& localMax,
         outMin = glm::min(outMin, worldCorner);
         outMax = glm::max(outMax, worldCorner);
     }
+}
+
+/// Undoes glm::perspective (right handed, -1..1 depth) so callers don't have to pass near / far
+inline void ExtractNearFar(const glm::mat4& proj, float& zNear, float& zFar)
+{
+    zNear = proj[3][2] / (proj[2][2] - 1.f);
+    zFar  = proj[3][2] / (proj[2][2] + 1.f);
+}
+
+/// World-space corners of a view volume: [0..3] on the near plane, [4..7] on the far plane
+/// farFraction < 1 pulls the far corners in along their rays, e.g. to cut the camera frustum
+/// off at a shadow distance; positions on each ray are linear in view depth, so it's a lerp
+inline std::array<glm::vec3, 8> FrustumCorners(const glm::mat4& invViewProj, float farFraction = 1.f)
+{
+    std::array<glm::vec3, 8> corners;
+    for (int i = 0; i < 4; i++)
+    {
+        const glm::vec2 xy((i & 1) ? 1.f : -1.f, (i & 2) ? 1.f : -1.f);
+        const glm::vec4 n = invViewProj * glm::vec4(xy, -1.f, 1.f);
+        const glm::vec4 f = invViewProj * glm::vec4(xy,  1.f, 1.f);
+        corners[i]     = glm::vec3(n) / n.w;
+        corners[i + 4] = Lerp(corners[i], glm::vec3(f) / f.w, farFraction);
+    }
+    return corners;
+}
+
+/// Sphere centred on the points' average that contains all of them. Not the smallest possible
+/// sphere, but stable: the same points always give the same result
+inline void BoundingSphere(std::span<const glm::vec3> points, glm::vec3& center, float& radius)
+{
+    center = glm::vec3(0.f);
+    for (const auto& p : points) center += p;
+    center /= (float)points.size();
+
+    radius = 0.f;
+    for (const auto& p : points) radius = glm::max(radius, glm::length(p - center));
 }
 
 } // namespace Hominem

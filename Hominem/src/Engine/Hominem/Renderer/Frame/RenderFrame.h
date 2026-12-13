@@ -259,6 +259,10 @@ namespace Hominem {
 		bool      taaEnabled = false;
 		bool      taaReset   = true;              // history invalid — don't blend it
 
+		// Sun shadow map, filled by SceneRenderer::PrepareShadows. shadowMapID 0 = no shadow map this frame
+		glm::mat4 lightViewProj {1.f};
+		uint32_t  shadowMapID   = 0;
+
 		uint32_t  viewportWidth  = 0;
 		uint32_t  viewportHeight = 0;
 

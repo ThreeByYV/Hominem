@@ -13,7 +13,6 @@
 namespace Hominem {
 
 // Blackboard output types — published by passes, consumed by downstream passes.
-// todo : add ShadowOutput (ESM shadow map depth ID + light-space matrix) when shadow mapping is implemented.
 // todo: add DDGIOutput (irradiance volume texture + probe grid params) when DDGI is implemented.
 struct ExposureOutput { float value; };
 
@@ -40,6 +39,10 @@ public:
     /// frame and before Record().
     void PrepareTemporal(RenderFrame& frame);
 
+    /// Fits the sun's shadow map around the near part of the camera frustum and fills
+    /// frame.lightViewProj / shadowMapID. Call after PrepareTemporal and before Record()
+    void PrepareShadows(RenderFrame& frame);
+
     /// Records every pass into a CommandList per pass. You should call it from the main thread.
     std::vector<CommandList> Record(const RenderFrame& frame);
 
@@ -49,6 +52,14 @@ public:
 private:
     void SetupPasses();
 
+    void SkinningPass      (const RenderFrame& frame, CommandList& cmd);
+    void ShadowMapPass     (const RenderFrame& frame, CommandList& cmd);
+
+    // Every mesh in the frame with the depth-only shader, seen through viewProj. Shared by
+    // the shadow pass and any future depth pass from another view. Static meshes outside
+    // viewProj's frustum are skipped
+    void DrawDepthOnly(const RenderFrame& frame, CommandList& cmd, const glm::mat4& viewProj);
+
     void GeometryPass      (const RenderFrame& frame, CommandList& cmd);
     void UpscalePass       (const RenderFrame& frame, CommandList& cmd);
     void ImGuiPass         (const RenderFrame& frame, CommandList& cmd);
@@ -56,7 +67,7 @@ private:
     void BloomThresholdPass(const RenderFrame& frame, CommandList& cmd);
     void BloomBlurHPass    (const RenderFrame& frame, CommandList& cmd);
     void BloomBlurVPass    (const RenderFrame& frame, CommandList& cmd);
-    void CompositePass     (const RenderFrame& frame, CommandList& cmd);
+    void TonemapCompositePass(const RenderFrame& frame, CommandList& cmd);
     void VulkanBlitPass    (const RenderFrame& frame, CommandList& cmd);
     void Overlay2DPass     (const RenderFrame& frame, CommandList& cmd);
     void Draw2D            (const RenderFrame& frame, CommandList& cmd);
@@ -69,11 +80,17 @@ private:
 
     Ref<Shader> m_ThresholdShader;
     Ref<Shader> m_BlurShader;
-    Ref<Shader> m_CompositeShader;
+    Ref<Shader> m_TonemapCompositeShader;
     Ref<Shader> m_SkyboxShader;
     Ref<Shader> m_FireQuadShader;
     Ref<Shader> m_SmokeQuadShader;
     Ref<Shader> m_VkBlitShader;
+    Ref<Shader> m_ShadowDepthShader;
+    Ref<Shader> m_ShadowDepthSkinnedShader;
+
+    static constexpr uint32_t kShadowMapSize      = 2048;
+    static constexpr float    kShadowDistance     = 40.f; // world units from the camera the map covers
+    static constexpr float    kShadowCasterMargin = 50.f; // extra depth toward the sun for off-screen casters
 
     Scope<Upscaler> m_Upscaler;
 
