@@ -5,7 +5,8 @@
 
 namespace Hominem {
 
-	enum class BlendMode { Alpha = 0, Additive };
+	// Transmittance: dst * src.a + src.rgb, for media that dim what's behind them and add their own light
+	enum class BlendMode { Alpha = 0, Additive, Transmittance };
 
 	/// Full rasterizer/output-merger state for one render pass.
 	/// Use RenderCommand::SetPipelineState() at the start of every pass, never rely on inherited state.
@@ -29,6 +30,7 @@ namespace Hominem {
 		static constexpr PipelineState AlphaBlendNoDepth()     { return { true,  BlendMode::Alpha,    false, false, true,  false }; }
 		// Shadow maps: slope-scaled bias so surfaces at a grazing angle to the light stop
 		// shadowing themselves
+		static constexpr PipelineState TransmittanceNoDepth()  { return { true,  BlendMode::Transmittance, false, false, false, false }; }
 		static constexpr PipelineState ShadowDepth()           { return { false, BlendMode::Alpha,    true,  true,  true,  false, 2.f, 2.f }; }
 	};
 

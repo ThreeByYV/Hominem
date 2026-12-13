@@ -140,7 +140,7 @@ namespace Hominem {
 	{
 		s.blend ? glEnable(GL_BLEND) : glDisable(GL_BLEND);
 		if (s.blend)
-			glBlendFunc(GL_SRC_ALPHA, s.blendMode == BlendMode::Additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+			SetBlendMode(s.blendMode);
 		s.depthTest  ? glEnable(GL_DEPTH_TEST)   : glDisable(GL_DEPTH_TEST);
 		s.cullFace   ? glEnable(GL_CULL_FACE)    : glDisable(GL_CULL_FACE);
 		s.scissor    ? glEnable(GL_SCISSOR_TEST) : glDisable(GL_SCISSOR_TEST);
@@ -160,6 +160,7 @@ namespace Hominem {
 		{
 			case BlendMode::Additive: glBlendFunc(GL_SRC_ALPHA, GL_ONE);                 break;
 			case BlendMode::Alpha:    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); break;
+			case BlendMode::Transmittance: glBlendFunc(GL_ONE, GL_SRC_ALPHA);           break;
 		}
 	}
 
