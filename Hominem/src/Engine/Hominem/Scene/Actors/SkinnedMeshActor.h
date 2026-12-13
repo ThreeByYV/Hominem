@@ -92,10 +92,14 @@ namespace Hominem {
         {
             if (!Mesh) return;
 
+            // Mesh is public and can be swapped (ViewModelActor::Equip), so follow it
+            if (!m_Skin || m_Skin->GetMesh() != Mesh.get())
+                m_Skin = Mesh->CreateInstance();
+
             int boneCount = Mesh->GetBoneCount();
             if (boneCount <= 0)
             {
-                frame.meshes.push_back({ Mesh, GetWorldTransform(), {}, ShaderOverride });
+                frame.meshes.push_back({ Mesh, m_Skin, GetWorldTransform(), {}, ShaderOverride });
                 return;
             }
 
@@ -104,10 +108,11 @@ namespace Hominem {
 
             auto bones = frame.AllocBones(boneCount);
             std::copy(m_BoneTransforms.begin(), m_BoneTransforms.end(), bones.begin());
-            frame.meshes.push_back({ Mesh, GetWorldTransform(), bones, ShaderOverride });
+            frame.meshes.push_back({ Mesh, m_Skin, GetWorldTransform(), bones, ShaderOverride });
         }
 
     private:
+        Ref<SkinnedMeshInstance> m_Skin;
         std::vector<glm::mat4> m_BoneTransforms;
         float                  m_FadeSeconds = 0.f; ///< > 0 while a crossfade is running
     };

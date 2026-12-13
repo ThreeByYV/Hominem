@@ -39,9 +39,17 @@ namespace Hominem {
 	// -----------------------------------------------------------------------
 
 	OpenGLStorageBuffer::OpenGLStorageBuffer(uint32_t capacity)
+		: m_Capacity(capacity)
 	{
+		if (RenderThread::IsOnRenderThread())
+			EnsureCreated();
+	}
+
+	void OpenGLStorageBuffer::EnsureCreated() const
+	{
+		if (m_RendererID) return;
 		glCreateBuffers(1, &m_RendererID);
-		glNamedBufferData(m_RendererID, capacity, nullptr, GL_DYNAMIC_DRAW);
+		glNamedBufferData(m_RendererID, m_Capacity, nullptr, GL_DYNAMIC_DRAW);
 	}
 
 	OpenGLStorageBuffer::~OpenGLStorageBuffer()
@@ -58,11 +66,13 @@ namespace Hominem {
 
 	void OpenGLStorageBuffer::SetData(const void* data, uint32_t size, uint32_t offset)
 	{
+		EnsureCreated();
 		glNamedBufferSubData(m_RendererID, offset, size, data);
 	}
 
 	void OpenGLStorageBuffer::BindBase(uint32_t slot) const
 	{
+		EnsureCreated();
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, m_RendererID);
 	}
 

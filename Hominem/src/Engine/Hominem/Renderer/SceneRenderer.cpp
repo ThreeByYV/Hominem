@@ -260,7 +260,10 @@ void SceneRenderer::PrepareShadows(RenderFrame& frame)
 void SceneRenderer::SkinningPass(const RenderFrame& frame, CommandList& cmd)
 {
     for (const auto& m : frame.meshes)
-        m.mesh->DispatchSkinning(m.bones, cmd);
+    {
+        HMN_CORE_ASSERT(m.skin, "MeshDraw without a skin instance - create one with mesh->CreateInstance()");
+        if (m.skin) m.skin->Dispatch(m.bones, cmd);
+    }
 }
 
 void SceneRenderer::ShadowMapPass(const RenderFrame& frame, CommandList& cmd)
@@ -294,7 +297,8 @@ void SceneRenderer::DrawDepthOnly(const RenderFrame& frame, CommandList& cmd, co
 
     for (const auto& m : frame.meshes)
     {
-        m.mesh->DispatchSkinning({}, cmd); // empty bones: binds this mesh's skinned output only
+        if (!m.skin) continue;
+        m.skin->Bind(cmd);
         cmd.SetMat4(m_ShadowDepthSkinnedShader, "u_Model", m.transform);
         m.mesh->Render(m_ShadowDepthSkinnedShader, cmd);
     }
@@ -400,9 +404,10 @@ void SceneRenderer::GeometryPass(const RenderFrame& frame, CommandList& cmd)
 
     for (const auto& m : frame.meshes)
     {
+        if (!m.skin) continue;
         if (m.overrideShader) ClusteredRenderer::SetOverrideShader(m.overrideShader);
         // Skinned in SkinningPass; light culling and the static draws reused these bindings since
-        m.mesh->DispatchSkinning({}, cmd);
+        m.skin->Bind(cmd);
         ClusteredRenderer::DrawSkinnedMesh(*m.mesh, m.transform, cmd, scene, &m.prevTransform);
         if (m.overrideShader) ClusteredRenderer::ClearOverrideShader();
     }

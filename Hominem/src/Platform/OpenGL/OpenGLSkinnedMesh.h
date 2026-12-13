@@ -16,7 +16,7 @@ namespace Hominem {
 		[[nodiscard]] std::expected<void, std::string> LoadAdditionalAnimation(const std::string& filepath) override;
 
 		void Render(const Ref<Shader>& shader, CommandList& cmd) override;
-		void DispatchSkinning(std::span<const glm::mat4> bones, CommandList& cmd) override;
+		Ref<SkinnedMeshInstance> CreateInstance() override;
 
 		void GetBoneTransforms(float timeSeconds, std::vector<glm::mat4>& transforms,
 			bool disableRootMotion = false) override;
@@ -54,6 +54,8 @@ namespace Hominem {
 		}
 
 	private:
+		friend class OpenGLSkinnedMeshInstance;
+
 		enum BufferType { INDEX_BUFFER = 0, POSITION_BUFFER, TEXCOORD_BUFFER, NORMAL_BUFFER, BONE_BUFFER, NUM_BUFFERS };
 
 		void CreateGPUBuffers();
@@ -61,25 +63,18 @@ namespace Hominem {
 		void UploadToGPU();
 		void DrawSubmeshes(const Ref<Shader>& shader, CommandList& cmd);
 		void CreateComputeSSBOs();
+		void BuildRestPose(std::vector<glm::vec4>& pos, std::vector<glm::vec4>& norm, std::vector<glm::vec4>& tan) const;
 
 		// GL handles
 		uint32_t m_VAO                  = 0;
 		uint32_t m_Buffers[NUM_BUFFERS] = { 0 };
 
-		// Compute skinning SSBOs
+		// Compute skinning inputs, shared by every instance. Outputs live on the instances
 		Ref<StorageBuffer> m_InPosSSBO;
 		Ref<StorageBuffer> m_InNormSSBO;
-		Ref<StorageBuffer> m_InBoneDataSSBO;
-		Ref<StorageBuffer> m_BoneSSBO;
-		// Skinned positions ping-pong: the velocity buffer needs last frame's deformed
-		// vertices, not just last frame's actor transform, or limbs ghost while the body
-		// tracks correctly. m_SkinPosIdx selects which half is current.
-		Ref<StorageBuffer> m_OutPosSSBO[2];
-		uint32_t           m_SkinPosIdx = 0;
-		bool               m_HasPrevPose = false; // false until the first skinning dispatch
-		Ref<StorageBuffer> m_OutNormSSBO;
 		Ref<StorageBuffer> m_InTanSSBO;
-		Ref<StorageBuffer> m_OutTanSSBO;
+		Ref<StorageBuffer> m_InBoneDataSSBO;
+		Ref<StorageBuffer> m_BoneSSBO;  // reuploaded before each instance's dispatch
 		Ref<ComputeShader> m_ComputeShader;
 
 		// CPU geometry kept resident for SSBO creation and submesh draw.
@@ -95,6 +90,33 @@ namespace Hominem {
 
 		Skeleton    m_Skeleton;
 		Ref<Shader> m_Shader;
+	};
+
+	class OpenGLSkinnedMeshInstance : public SkinnedMeshInstance
+	{
+	public:
+		explicit OpenGLSkinnedMeshInstance(Ref<OpenGLSkinnedMesh> mesh) : m_Mesh(std::move(mesh)) {}
+
+		void Dispatch(std::span<const glm::mat4> bones, CommandList& cmd) override;
+		void Bind(CommandList& cmd) override;
+		const SkinnedMesh* GetMesh() const override { return m_Mesh.get(); }
+
+	private:
+		bool EnsureOutputs(CommandList& cmd);
+		void BindOutputs(CommandList& cmd);
+
+		Ref<OpenGLSkinnedMesh> m_Mesh;
+
+		// Skinned positions ping-pong: the velocity buffer needs last frame's deformed
+		// vertices, not just last frame's actor transform, or limbs ghost while the body
+		// tracks correctly. m_PosIdx selects which half is current
+		Ref<StorageBuffer> m_OutPos[2];
+		Ref<StorageBuffer> m_OutNorm;
+		Ref<StorageBuffer> m_OutTan;
+		uint32_t           m_PosIdx      = 0;
+		uint32_t           m_VertCount   = 0;      // 0 until the outputs exist
+		bool               m_Skinned     = false;  // skinned in an earlier frame
+		bool               m_HasPrevPose = false;  // the other half holds last frame's pose
 	};
 
 }

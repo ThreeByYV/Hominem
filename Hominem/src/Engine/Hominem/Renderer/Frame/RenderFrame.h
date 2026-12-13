@@ -54,7 +54,8 @@ namespace Hominem {
 	 */
 	struct MeshDraw
 	{
-		Ref<SkinnedMesh>        mesh;
+		Ref<SkinnedMesh>         mesh;
+		Ref<SkinnedMeshInstance> skin;      // this figure's skinned output, from mesh->CreateInstance()
 		glm::mat4               transform { 1.f };
 		std::span<glm::mat4>    bones;     // points into the frame arena; valid until the frame is recorded
 		Ref<Shader>             overrideShader; // null = use scene default

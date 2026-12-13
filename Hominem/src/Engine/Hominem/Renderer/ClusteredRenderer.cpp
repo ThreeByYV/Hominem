@@ -287,8 +287,6 @@ void ClusteredRenderer::DrawSkinnedMesh(SkinnedMesh& mesh, const glm::mat4& tran
         // Debug shader writes no velocity — mask the attachment so it keeps whatever the
         // scene put there rather than undefined values.
         cmd.SetColorMask(1, false);
-        // Light culling overwrites bindings 1 and 2 — restore the mesh SSBOs before drawing.
-        mesh.DispatchSkinning({}, cmd);
         cmd.BindShader(s_Data->BoneWeightShader);
         cmd.SetMat4 (s_Data->BoneWeightShader, "u_Model", transform);
         cmd.SetInt  (s_Data->BoneWeightShader, "u_Albedo", 0);

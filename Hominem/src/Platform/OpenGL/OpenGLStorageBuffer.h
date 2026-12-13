@@ -24,7 +24,11 @@ namespace Hominem {
 		void BindBase(uint32_t slot) const override;
 
 	private:
-		uint32_t m_RendererID = 0;
+		void EnsureCreated() const;
+
+		// Created on first use when constructed off the render thread, which has no GL context
+		mutable uint32_t m_RendererID = 0;
+		uint32_t         m_Capacity   = 0;
 	};
 
 	class OpenGLDrawIndirectBuffer : public DrawIndirectBuffer

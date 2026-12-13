@@ -16,6 +16,27 @@
 
 namespace Hominem {
 
+	class SkinnedMesh;
+
+	/// One figure's skinned output. Each figure drawing a mesh owns one, so figures sharing a
+	/// mesh keep their own pose, and the shadow and scene passes both draw the pose skinned
+	/// once this frame
+	//todo: add a skin cache for when there are lots of skinned characters: a few big shared
+	//      buffers sub-allocated per instance, LRU eviction, skip off-screen ones, batched dispatch
+	class SkinnedMeshInstance : public RefCounted
+	{
+	public:
+		~SkinnedMeshInstance() override = default;
+
+		/// Upload bone matrices and run GPU skinning into this instance's output. Once per frame
+		virtual void Dispatch(std::span<const glm::mat4> bones, CommandList& cmd) = 0;
+
+		/// Binds this instance's skinned output (bindings 3-7) for the draw that follows
+		virtual void Bind(CommandList& cmd) = 0;
+
+		virtual const SkinnedMesh* GetMesh() const = 0;
+	};
+
 	class SkinnedMesh : public RefCounted
 	{
 	public:
@@ -27,9 +48,8 @@ namespace Hominem {
 		/// Records draw commands for this mesh into cmd.
 		virtual void Render(const Ref<Shader>& shader, CommandList& cmd) = 0;
 
-		//todo: we should dispatch in constructor so we cant forget this call and remove then this method
-		/// Upload bone matrices and dispatch GPU skinning compute shader.
-		virtual void DispatchSkinning(std::span<const glm::mat4> bones, CommandList& cmd) = 0;
+		/// New skinned output for one figure drawing this mesh. Safe to call off the render thread
+		virtual Ref<SkinnedMeshInstance> CreateInstance() = 0;
 
 		virtual void GetBoneTransforms(float timeSeconds, std::vector<glm::mat4>& transforms,
 			bool disableRootMotion = false) = 0;

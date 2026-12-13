@@ -152,23 +152,33 @@ namespace Hominem {
 		return std::ranges::any_of(m_Materials, [](const Material& m) { return m.MetalRoughness != nullptr; });
 	}
 
+	void OpenGLSkinnedMesh::BuildRestPose(std::vector<glm::vec4>& pos, std::vector<glm::vec4>& norm,
+	                                      std::vector<glm::vec4>& tan) const
+	{
+		const size_t vertCount = m_Positions.size();
+		pos.resize(vertCount);
+		norm.resize(vertCount);
+		for (size_t i = 0; i < vertCount; i++)
+		{
+			pos[i]  = glm::vec4(m_Positions[i], 1.f);
+			norm[i] = glm::vec4(m_Normals[i],   0.f);
+		}
+		// Meshes without tangents get +U
+		tan = m_Tangents;
+		tan.resize(vertCount, glm::vec4(1.f, 0.f, 0.f, 1.f));
+	}
+
 	void OpenGLSkinnedMesh::CreateComputeSSBOs()
 	{
 		// Reset existing SSBOs before recreating (safe on reload - Ref<> drops the old GL object).
-		m_InPosSSBO = m_InNormSSBO = m_InBoneDataSSBO = m_BoneSSBO = m_OutNormSSBO = nullptr;
-		m_InTanSSBO = m_OutTanSSBO = nullptr;
-		m_OutPosSSBO[0] = m_OutPosSSBO[1] = nullptr;
+		m_InPosSSBO = m_InNormSSBO = m_InTanSSBO = m_InBoneDataSSBO = m_BoneSSBO = nullptr;
 
 		uint32_t vertCount = static_cast<uint32_t>(m_Positions.size());
 		uint32_t boneCount = static_cast<uint32_t>(m_Skeleton.GetNumBones());
 
 		// Pack as vec4 - GPU prefers 16-byte aligned reads.
-		std::vector<glm::vec4> pos4(vertCount), norm4(vertCount);
-		for (uint32_t i = 0; i < vertCount; i++)
-		{
-			pos4[i]  = glm::vec4(m_Positions[i], 1.f);
-			norm4[i] = glm::vec4(m_Normals[i],   0.f);
-		}
+		std::vector<glm::vec4> pos4, norm4, tan4;
+		BuildRestPose(pos4, norm4, tan4);
 
 		const uint32_t vertBytes     = vertCount * (uint32_t)sizeof(glm::vec4);
 		const uint32_t boneDataBytes = vertCount * (uint32_t)sizeof(VertexBoneData);
@@ -180,6 +190,9 @@ namespace Hominem {
 		m_InNormSSBO = StorageBuffer::Create(vertBytes);
 		m_InNormSSBO->SetData(norm4.data(), vertBytes);
 
+		m_InTanSSBO = StorageBuffer::Create(vertBytes);
+		m_InTanSSBO->SetData(tan4.data(), vertBytes);
+
 		m_InBoneDataSSBO = StorageBuffer::Create(boneDataBytes);
 		m_InBoneDataSSBO->SetData(m_VertexBoneData.data(), boneDataBytes);
 
@@ -190,59 +203,86 @@ namespace Hominem {
 		m_BoneSSBO = StorageBuffer::Create(boneMatrixBytes);
 		m_BoneSSBO->SetData(identityMats.data(), boneMatrixBytes);
 
-		// Initialised with rest-pose so no-animation renders correctly without a dispatch.
-		for (auto& buf : m_OutPosSSBO)
-		{
-			buf = StorageBuffer::Create(vertBytes);
-			buf->SetData(pos4.data(), vertBytes);
-		}
-
-		m_OutNormSSBO = StorageBuffer::Create(vertBytes);
-		m_OutNormSSBO->SetData(norm4.data(), vertBytes);
-
-		// Meshes without tangents get +U.
-		std::vector<glm::vec4> tan4 = m_Tangents;
-		tan4.resize(vertCount, glm::vec4(1.f, 0.f, 0.f, 1.f));
-		m_InTanSSBO = StorageBuffer::Create(vertBytes);
-		m_InTanSSBO->SetData(tan4.data(), vertBytes);
-		m_OutTanSSBO = StorageBuffer::Create(vertBytes);
-		m_OutTanSSBO->SetData(tan4.data(), vertBytes);
-
 		m_ComputeShader = ComputeShader::Create("engine://Shaders/skinning.comp");
 		m_BoneCache.reserve(boneCount);
 	}
 
-	void OpenGLSkinnedMesh::DispatchSkinning(std::span<const glm::mat4> bones, CommandList& cmd)
+	Ref<SkinnedMeshInstance> OpenGLSkinnedMesh::CreateInstance()
 	{
-		if (!m_VAO || !m_ComputeShader || !m_InBoneDataSSBO) return;
+		return CreateRef<OpenGLSkinnedMeshInstance>(Ref<OpenGLSkinnedMesh>(this));
+	}
+
+	bool OpenGLSkinnedMeshInstance::EnsureOutputs(CommandList& cmd)
+	{
+		const OpenGLSkinnedMesh& mesh = *m_Mesh;
+		if (!mesh.m_VAO || !mesh.m_ComputeShader || !mesh.m_InBoneDataSSBO) return false;
+
+		const uint32_t vertCount = mesh.GetVertexCount();
+		if (vertCount == 0) return false;
+		if (vertCount == m_VertCount) return true;
+
+		// First use, or the mesh was reloaded with a different vertex count. Starts at the rest
+		// pose so a figure that never animates still draws correctly
+		std::vector<glm::vec4> pos4, norm4, tan4;
+		mesh.BuildRestPose(pos4, norm4, tan4);
+		const uint32_t bytes = vertCount * (uint32_t)sizeof(glm::vec4);
+
+		for (auto& buf : m_OutPos)
+		{
+			buf = StorageBuffer::Create(bytes);
+			cmd.SetStorageBufferData(buf, pos4.data(), bytes);
+		}
+		m_OutNorm = StorageBuffer::Create(bytes);
+		cmd.SetStorageBufferData(m_OutNorm, norm4.data(), bytes);
+		m_OutTan = StorageBuffer::Create(bytes);
+		cmd.SetStorageBufferData(m_OutTan, tan4.data(), bytes);
+
+		m_VertCount   = vertCount;
+		m_Skinned     = false;
+		m_HasPrevPose = false;
+		return true;
+	}
+
+	void OpenGLSkinnedMeshInstance::BindOutputs(CommandList& cmd)
+	{
+		cmd.BindStorageBufferBase(m_Mesh->m_InBoneDataSSBO, 3);
+		cmd.BindStorageBufferBase(m_OutPos[m_PosIdx],       4);
+		cmd.BindStorageBufferBase(m_OutNorm,                5);
+		cmd.BindStorageBufferBase(m_OutTan,                 7);
+	}
+
+	void OpenGLSkinnedMeshInstance::Dispatch(std::span<const glm::mat4> bones, CommandList& cmd)
+	{
+		if (bones.empty() || !EnsureOutputs(cmd)) return;
+		const OpenGLSkinnedMesh& mesh = *m_Mesh;
 
 		// Skinning writes the buffer the draw then reads, so the swap has to happen before
-		// the dispatch: what was current becomes the previous frame's positions.
-		if (!bones.empty()) m_SkinPosIdx ^= 1u;
+		// the dispatch: what was current becomes the previous frame's positions
+		m_PosIdx     ^= 1u;
+		m_HasPrevPose = m_Skinned;
+		m_Skinned     = true;
 
-		// Always bind outputs and bone data so vertex + bone-weight shaders can read them.
-		cmd.BindStorageBufferBase(m_InBoneDataSSBO,          3);
-		cmd.BindStorageBufferBase(m_OutPosSSBO[m_SkinPosIdx], 4);
-		cmd.BindStorageBufferBase(m_OutNormSSBO,             5);
-		cmd.BindStorageBufferBase(m_OutTanSSBO,              7);
-		// First dispatch: the other buffer is the rest pose, never drawn, so reuse this one (zero velocity).
-		const bool firstDispatch = !bones.empty() && !m_HasPrevPose;
-		cmd.BindStorageBufferBase(m_OutPosSSBO[firstDispatch ? m_SkinPosIdx : m_SkinPosIdx ^ 1u], 6);
+		cmd.SetStorageBufferData(mesh.m_BoneSSBO, bones.data(), (uint32_t)(bones.size() * sizeof(glm::mat4)));
 
-		if (bones.empty()) return;
-		m_HasPrevPose = true;
+		BindOutputs(cmd);
+		cmd.BindStorageBufferBase(mesh.m_BoneSSBO,   0);
+		cmd.BindStorageBufferBase(mesh.m_InPosSSBO,  1);
+		cmd.BindStorageBufferBase(mesh.m_InNormSSBO, 2);
+		cmd.BindStorageBufferBase(mesh.m_InTanSSBO,  8);
 
-		cmd.SetStorageBufferData(m_BoneSSBO, bones.data(), (uint32_t)(bones.size() * sizeof(glm::mat4)));
+		cmd.ComputeSetUint(mesh.m_ComputeShader, "u_VertexCount", m_VertCount);
 
-		cmd.BindStorageBufferBase(m_BoneSSBO,   0);
-		cmd.BindStorageBufferBase(m_InPosSSBO,  1);
-		cmd.BindStorageBufferBase(m_InNormSSBO, 2);
-		cmd.BindStorageBufferBase(m_InTanSSBO,  8);
+		uint32_t groups = (m_VertCount + 63) / 64;
+		cmd.DispatchCompute(mesh.m_ComputeShader, groups); // Dispatch() issues GL_SHADER_STORAGE_BARRIER_BIT.
+	}
 
-		cmd.ComputeSetUint(m_ComputeShader, "u_VertexCount", static_cast<uint32_t>(m_Positions.size()));
+	void OpenGLSkinnedMeshInstance::Bind(CommandList& cmd)
+	{
+		if (!EnsureOutputs(cmd)) return;
 
-		uint32_t groups = (static_cast<uint32_t>(m_Positions.size()) + 63) / 64;
-		cmd.DispatchCompute(m_ComputeShader, groups); // Dispatch() issues GL_SHADER_STORAGE_BARRIER_BIT.
+		BindOutputs(cmd);
+		// No pose from last frame yet: reuse this frame's, so the velocity is zero, not garbage
+		cmd.BindStorageBufferBase(m_OutPos[m_HasPrevPose ? m_PosIdx ^ 1u : m_PosIdx], 6);
 	}
 
 	void OpenGLSkinnedMesh::GetBoneTransforms(float timeSeconds, std::vector<glm::mat4>& transforms, bool disableRootMotion)
