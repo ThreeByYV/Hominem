@@ -138,8 +138,17 @@ bool ReadCache(const std::string& binPath, MeshData& data)
     if (!f) return false;
 
     CacheHeader hdr;
-    if (!FileUtils::ReadValue(f, hdr) || hdr.magic != k_CacheMagic || hdr.version != k_CacheVersion)
+    if (!FileUtils::ReadValue(f, hdr) || hdr.magic != k_CacheMagic)
+    {
+        HMN_CORE_WARN("StaticMesh: cache '{}' is corrupt", binPath);
         return false;
+    }
+    // Usually a pre-baked cache committed under Resources that predates a format change
+    if (hdr.version != k_CacheVersion)
+    {
+        HMN_CORE_WARN("StaticMesh: cache '{}' is outdated (v{}, need v{})", binPath, hdr.version, k_CacheVersion);
+        return false;
+    }
 
     FileUtils::ReadArray(f, data.Vertices, hdr.vertCount);
     FileUtils::ReadArray(f, data.Indices,  hdr.idxCount);
@@ -360,7 +369,7 @@ std::expected<MeshData, std::string> ImportStaticMesh(const std::string& path)
         MeshData cached;
         if (ReadCache(binPath, cached))
             return cached;
-        HMN_CORE_WARN("StaticMesh: cache corrupt, re-importing '{}'", path);
+        HMN_CORE_WARN("StaticMesh: re-importing '{}'", path);
     }
 
     MeshData data;
