@@ -36,3 +36,19 @@ float ShadowVisibility(vec3 worldPos, vec3 geomNormal)
         }
     return lit / 9.0;
 }
+
+// One hard tap, no normal offset: for points inside a medium, which have no surface to push
+// off of. The fog pass calls this many times per pixel, so PCF would cost too much
+float ShadowVisibility(vec3 p)
+{
+    if (u_ShadowParams.x < 0.5)
+        return 1.0;
+
+    vec4 ls  = u_LightViewProj * vec4(p, 1.0);
+    vec3 ndc = ls.xyz / ls.w * 0.5 + 0.5;
+    if (any(lessThan(ndc, vec3(0.0))) || any(greaterThan(ndc, vec3(1.0))))
+        return 1.0;
+
+    float closest = texture(u_ShadowMap, ndc.xy).r;
+    return (ndc.z - u_ShadowParams.y > closest) ? 0.0 : 1.0;
+}

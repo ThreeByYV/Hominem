@@ -102,6 +102,7 @@ namespace Hominem {
 		frame.renderScale        = m_PostProcess.renderScale;
 		frame.debugLights        = m_PostProcess.debugLights;
 		frame.bottomBarFraction  = m_PostProcess.bottomBarFraction;
+		frame.fog                = m_PostProcess.fog;
 
 		frame.viewportWidth  = m_ViewportWidth;
 		frame.viewportHeight = m_ViewportHeight;

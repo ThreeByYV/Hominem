@@ -17,6 +17,7 @@
 #include "Hominem/Renderer/Frame/FrameArena.h"
 #include "Hominem/Renderer/Lighting/Skybox.h"
 #include "Hominem/Renderer/RHI/CommandList.h"
+#include "Hominem/Renderer/PostProcess/PostProcessSettings.h"
 
 namespace Hominem {
 
@@ -269,6 +270,7 @@ namespace Hominem {
 		uint32_t  viewportHeight = 0;
 
 		float bottomBarFraction = 0.f;
+		VolumetricFogSettings fog;
 
 		bool debugLights = false;
 

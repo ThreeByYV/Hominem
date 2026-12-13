@@ -68,6 +68,8 @@ private:
     void BloomBlurHPass    (const RenderFrame& frame, CommandList& cmd);
     void BloomBlurVPass    (const RenderFrame& frame, CommandList& cmd);
     void TonemapCompositePass(const RenderFrame& frame, CommandList& cmd);
+    void VolumetricFogPass   (const RenderFrame& frame, CommandList& cmd);
+    void VolumetricCompositePass(const RenderFrame& frame, CommandList& cmd);
     void VulkanBlitPass    (const RenderFrame& frame, CommandList& cmd);
     void Overlay2DPass     (const RenderFrame& frame, CommandList& cmd);
     void Draw2D            (const RenderFrame& frame, CommandList& cmd);
@@ -85,6 +87,8 @@ private:
     Ref<Shader> m_FireQuadShader;
     Ref<Shader> m_SmokeQuadShader;
     Ref<Shader> m_VkBlitShader;
+    Ref<Shader> m_VolumetricFogShader;
+    Ref<Shader> m_VolumetricCompositeShader;
     Ref<Shader> m_ShadowDepthShader;
     Ref<Shader> m_ShadowDepthSkinnedShader;
 
@@ -97,6 +101,7 @@ private:
     // Main thread only — PrepareTemporal and Record.
     glm::mat4 m_PrevViewProjection { 1.f };
     uint32_t  m_TAAFrameIndex   = 0;
+    uint32_t  m_FogFrameIndex   = 0;  // seeds the fog's per-pixel march jitter
     uint32_t  m_TAALastRenderW  = 0;
     uint32_t  m_TAALastRenderH  = 0;
     bool      m_TAAResetPending = true;

@@ -64,6 +64,8 @@ void SceneRenderer::Init(const UpscalerContext& upscalerContext)
     m_VkBlitShader     = lib->Load("engine://Shaders/vk_blit.glsl");
     m_ShadowDepthShader        = lib->Load("engine://Shaders/shadow_depth.glsl");
     m_ShadowDepthSkinnedShader = Shader::Create("engine://Shaders/shadow_depth.glsl", {"SKINNED"});
+    m_VolumetricFogShader       = lib->Load("engine://Shaders/volumetric_fog.glsl");
+    m_VolumetricCompositeShader = lib->Load("engine://Shaders/volumetric_composite.glsl");
 }
 
 void SceneRenderer::Shutdown()
@@ -75,6 +77,8 @@ void SceneRenderer::Shutdown()
     m_TonemapCompositeShader.reset();
     m_ShadowDepthShader.reset();
     m_ShadowDepthSkinnedShader.reset();
+    m_VolumetricFogShader.reset();
+    m_VolumetricCompositeShader.reset();
 }
 
 void SceneRenderer::SetupPasses()
@@ -101,6 +105,21 @@ void SceneRenderer::SetupPasses()
             PipelineState::DepthTestWriteCull(),
             PassBuilder{}.WriteFBO("hdr"),
             [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { GeometryPass(f, cmd); });
+    }
+
+    {   // Volumetrics
+        // rgb = in-scattered radiance, a = transmittance. Same size as hdr so pixels line up
+        m_RenderGraph.AddFBO("fog", FramebufferFormat::RGBA16F, 1.0f, 1);
+        m_RenderGraph.AddPass("volumetric_fog",
+            PipelineState::NoDepthNoCull(),
+            PassBuilder{}.Read("hdr.depth", Slot::Depth).WriteFBO("fog"),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { VolumetricFogPass(f, cmd); });
+
+        // Before the upscale, so TAA averages away the per-frame jitter of the march
+        m_RenderGraph.AddPass("volumetric_composite",
+            PipelineState::TransmittanceNoDepth(),
+            PassBuilder{}.Read("fog.color", Slot::Color0).WriteFBO("hdr"),
+            [this](RenderGraph&, const RenderFrame& f, CommandList& cmd) { VolumetricCompositePass(f, cmd); });
     }
 
     {   // Upscale
@@ -317,6 +336,68 @@ std::vector<CommandList> SceneRenderer::Record(const RenderFrame& frame)
     m_Upscaler->BeginFrame(m_RenderGraph);
 
     return m_RenderGraph.Record(frame);
+}
+
+namespace {
+
+    // The part of the hdr target the scene draws into: GeometryPass leaves the bottom bar out
+    glm::uvec4 SceneViewRect(const RenderFrame& frame, const FramebufferSpecification& spec)
+    {
+        const uint32_t bar = (uint32_t)(spec.Height * glm::clamp(frame.bottomBarFraction, 0.f, 1.f));
+        return { 0u, bar, spec.Width, spec.Height - bar };
+    }
+
+}
+
+void SceneRenderer::VolumetricFogPass(const RenderFrame& frame, CommandList& cmd)
+{
+    HMN_PROFILE_FUNCTION();
+    const VolumetricFogSettings& fog = frame.fog;
+    if (!fog.enabled || frame.viewportWidth == 0 || frame.viewportHeight == 0) return;
+
+    const auto hdr = m_RenderGraph.GetFBO("hdr");
+    if (!hdr) return;
+    const glm::uvec4 rect = SceneViewRect(frame, hdr->GetSpecification());
+    cmd.SetViewport(rect.x, rect.y, rect.z, rect.w);
+
+    // The scene UBO from the scene pass is still bound: camera, sun and shadow matrix
+    if (frame.shadowMapID != 0)
+        cmd.BindTexture(ClusteredRenderer::kShadowMapSlot, frame.shadowMapID);
+
+    // Step 1, the medium - density is sigma_t, albedo splits it
+    const float sigmaT = std::max(fog.density, 0.f);
+    const float sigmaS = glm::clamp(fog.albedo, 0.f, 1.f) * sigmaT; // sigma_s = albedo * sigma_t
+    const float sigmaA = sigmaT - sigmaS;                            // sigma_a = sigma_t - sigma_s
+
+    const auto& s = m_VolumetricFogShader;
+    cmd.BindShader(s);
+    cmd.SetMat4  (s, "u_InvViewProj", glm::inverse(frame.viewProjection3D));
+    cmd.SetFloat4(s, "u_ViewRect",    glm::vec4(rect));
+    cmd.SetFloat (s, "u_SigmaA",      sigmaA);
+    cmd.SetFloat (s, "u_SigmaS",      sigmaS);
+    cmd.SetFloat (s, "u_G",           glm::clamp(fog.anisotropy, -0.95f, 0.95f));
+    cmd.SetFloat (s, "u_Intensity",   fog.intensity);
+    cmd.SetFloat (s, "u_MaxDistance", fog.maxDistance);
+    cmd.SetInt   (s, "u_Steps",       std::max(fog.steps, 1));
+    cmd.SetInt   (s, "u_FrameIndex",  (int)m_FogFrameIndex++);
+    cmd.DrawFullscreenTriangle();
+}
+
+void SceneRenderer::VolumetricCompositePass(const RenderFrame& frame, CommandList& cmd)
+{
+    HMN_PROFILE_FUNCTION();
+    if (!frame.fog.enabled || frame.viewportWidth == 0 || frame.viewportHeight == 0) return;
+
+    const auto hdr = m_RenderGraph.GetFBO("hdr");
+    if (!hdr) return;
+    const glm::uvec4 rect = SceneViewRect(frame, hdr->GetSpecification());
+    cmd.SetViewport(rect.x, rect.y, rect.z, rect.w);
+
+    // Blending applies to every draw buffer; the velocity the scene wrote must stay as it is
+    cmd.SetColorMask(1, false);
+    cmd.BindShader(m_VolumetricCompositeShader);
+    cmd.DrawFullscreenTriangle();
+    cmd.SetColorMask(1, true);
 }
 
 void SceneRenderer::UpscalePass(const RenderFrame& frame, CommandList& cmd)
